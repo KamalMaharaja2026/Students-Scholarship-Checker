@@ -15,3 +15,10 @@ npm run dev
 - `app/api/check/route.ts` streaming endpoint (NDJSON)
 - `lib/agent.ts` the pipeline and its caps (3 searches, 8 checks, time budget)
 - `lib/db.ts` read-only MongoDB lookup; `lib/search.ts` Tavily; `lib/llm.ts` Groq with NVIDIA fallback; `lib/email.ts` email composition and Gmail SMTP
+
+## Checks
+```
+npm run lint && npm run typecheck && npm test && npm run build
+```
+## Extra settings
+`OPERATOR_KEY` (shows the dry-run email on the page when typed in the Operator box), `COOLDOWN_MINUTES`, `DAILY_RUN_CAP`. See `.env.example`.

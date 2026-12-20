@@ -6,6 +6,7 @@ type Done = { dryRun: boolean; message: string; email?: { to: string; subject: s
 
 export default function Home() {
   const [admissionNo, setAdmissionNo] = useState("");
+  const [operatorKey, setOperatorKey] = useState("");
   const [busy, setBusy] = useState(false);
   const [log, setLog] = useState<string[]>([]);
   const [result, setResult] = useState<Done | null>(null);
@@ -17,15 +18,17 @@ export default function Home() {
     setLog([]);
     setResult(null);
     setProblem("");
+    let finished = false; // saw a "done" or "error" event
     try {
       const res = await fetch("/api/check", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ admissionNo }),
+        body: JSON.stringify({ admissionNo, operatorKey: operatorKey || undefined }),
       });
       if (!res.ok || !res.body) {
         const data = await res.json().catch(() => ({}));
         setProblem(data.error || "Something went wrong. Please try again later.");
+        finished = true;
         return;
       }
       const reader = res.body.getReader();
@@ -41,14 +44,21 @@ export default function Home() {
           if (!line.trim()) continue;
           const ev = JSON.parse(line);
           if (ev.type === "progress") setLog((l) => [...l, ev.message]);
-          else if (ev.type === "not_found") setProblem("We couldn't find that admission number.");
-          else if (ev.type === "error") setProblem(ev.message);
-          else if (ev.type === "done") setResult(ev);
+          else if (ev.type === "error") {
+            finished = true;
+            setProblem(ev.message);
+          } else if (ev.type === "done") {
+            finished = true;
+            setResult(ev);
+          }
         }
       }
     } catch {
-      setProblem("Something went wrong. Please try again later.");
+      // handled below: no done/error event means the run did not finish
     } finally {
+      if (!finished) {
+        setProblem("The run did not finish, for example because it timed out. Please try again in a few minutes.");
+      }
       setBusy(false);
     }
   }
@@ -68,6 +78,18 @@ export default function Home() {
         />
         <button disabled={busy || !admissionNo.trim()}>{busy ? "Working..." : "Find scholarships"}</button>
       </form>
+      <details style={{ marginTop: 12 }}>
+        <summary>Operator</summary>
+        <input
+          type="password"
+          value={operatorKey}
+          onChange={(e) => setOperatorKey(e.target.value)}
+          placeholder="Operator key (shows the dry-run email)"
+          aria-label="Operator key"
+          autoComplete="off"
+          style={{ width: "100%", marginTop: 8 }}
+        />
+      </details>
 
       {log.length > 0 && (
         <ul className="log">

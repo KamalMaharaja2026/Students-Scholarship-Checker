@@ -12,6 +12,7 @@ export type Candidate = {
 };
 
 export type Verdict = "eligible" | "likely_eligible" | "uncertain" | "not_eligible";
+export type SiteTrust = "official" | "reputable" | "unclear" | "suspicious";
 
 export type Match = {
   name: string;
@@ -23,21 +24,21 @@ export type Match = {
   reason: string;
   deadline: string | null; // YYYY-MM-DD
   deadlineText: string | null;
-  siteTrust: "official" | "reputable" | "unclear" | "suspicious";
+  siteTrust: SiteTrust;
 };
 
 export type ProgressEvent =
   | { type: "progress"; message: string }
-  | { type: "not_found" }
   | { type: "error"; message: string }
   | {
       type: "done";
       sent: boolean;
       dryRun: boolean;
       message: string;
+      // Only ever present for an operator, in dry-run mode.
       email?: { to: string; subject: string; body: string };
     };
 
-export class NotFoundError extends Error {}
 export class SearchFailedError extends Error {}
 export class LlmUnavailableError extends Error {}
+export class BusyError extends Error {}

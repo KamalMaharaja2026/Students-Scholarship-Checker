@@ -2,7 +2,32 @@
 
 import { useState } from "react";
 
-type Done = { dryRun: boolean; message: string; email?: { to: string; subject: string; body: string } };
+type Match = {
+  name: string;
+  url: string;
+  verdict: "eligible" | "likely_eligible" | "uncertain" | "not_eligible";
+  score: number;
+  reason: string;
+  ruleQuote: string;
+  deadline: string | null;
+  deadlineText: string | null;
+  siteTrust: "official" | "reputable" | "unclear" | "suspicious";
+};
+type Done = {
+  dryRun: boolean;
+  message: string;
+  email?: { to: string; subject: string; body: string };
+  studentName?: string;
+  matches?: Match[];
+  unchecked?: number;
+};
+
+const VERDICT: Record<Match["verdict"], string> = {
+  eligible: "Eligible",
+  likely_eligible: "Likely eligible",
+  uncertain: "Check the rules",
+  not_eligible: "Not eligible",
+};
 
 export default function Home() {
   const [admissionNo, setAdmissionNo] = useState("");
@@ -66,7 +91,7 @@ export default function Home() {
   return (
     <main>
       <h1>ScholarScout</h1>
-      <p className="lead">Enter your admission number. We search for scholarships, check them against your record and email you the list.</p>
+      <p className="lead">Enter your admission number. We search for scholarships, check them against your record and show you the list here.</p>
       <form onSubmit={onSubmit}>
         <input
           value={admissionNo}
@@ -101,7 +126,30 @@ export default function Home() {
       {problem && <div className="box error">{problem}</div>}
       {result && (
         <div className="box">
+          {result.studentName && <h2>Scholarships for {result.studentName}</h2>}
           <p>{result.message}</p>
+          {result.matches &&
+            (result.matches.length === 0 ? (
+              <p>No matching scholarships were found this time.</p>
+            ) : (
+              <ol>
+                {result.matches.map((m) => (
+                  <li key={m.url} style={{ marginBottom: 14 }}>
+                    <strong>{m.name}</strong> ({VERDICT[m.verdict]}, {Math.round(m.score)}%)
+                    {m.siteTrust === "official" ? " – official site" : ""}
+                    <div>{m.reason}</div>
+                    {m.ruleQuote && <div><em>Rule: “{m.ruleQuote}”</em></div>}
+                    <div>
+                      Deadline: {m.deadline ?? m.deadlineText ?? "not stated, check the page"}
+                    </div>
+                    <a href={m.url} target="_blank" rel="noopener noreferrer">{m.url}</a>
+                  </li>
+                ))}
+              </ol>
+            ))}
+          {!!result.unchecked && (
+            <p>{result.unchecked} page(s) could not be checked in time, so this list may be incomplete.</p>
+          )}
           {result.email && (
             <>
               <span className="label">dry run, not sent</span>

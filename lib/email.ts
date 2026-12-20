@@ -55,7 +55,7 @@ export function cleanMatch(m: Match): Clean | null {
 export function composeEmail(student: Student, matches: Match[], unchecked = 0) {
   const name = cleanText(student.name, 80) || "Student";
   const items = matches.map(cleanMatch).filter((x): x is Clean => x !== null);
-  const partial = unchecked > 0 ? `${unchecked} page${unchecked === 1 ? "" : "s"} could not be checked in time, so this list may be incomplete.` : "";
+  const partial = unchecked > 0 ? `${unchecked} page${unchecked === 1 ? "" : "s"} could not be checked, so this list may be incomplete.` : "";
 
   if (items.length === 0) {
     const subject = "ScholarScout: no scholarship matches today";
@@ -92,6 +92,7 @@ export function composeEmail(student: Student, matches: Match[], unchecked = 0) 
   return { subject, text, html };
 }
 
+const SEND_CAP_MS = 15_000;
 export const sendingEnabled = () => process.env.SEND_EMAILS === "true";
 
 /** The recipient is always the address stored in MongoDB. */
@@ -102,9 +103,18 @@ export async function sendEmail(to: string, mail: { subject: string; text: strin
   const transport = nodemailer.createTransport({
     service: "gmail",
     auth: { user, pass },
-    connectionTimeout: 8000,
-    greetingTimeout: 8000,
-    socketTimeout: 10000,
+    connectionTimeout: 5000,
+    greetingTimeout: 5000,
+    socketTimeout: 8000,
   });
-  await transport.sendMail({ from: `"ScholarScout" <${user}>`, to, ...mail });
+  // Hard cap so the send can never push the request past maxDuration.
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const cap = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error("email send timed out")), SEND_CAP_MS);
+  });
+  try {
+    await Promise.race([transport.sendMail({ from: `"ScholarScout" <${user}>`, to, ...mail }), cap]);
+  } finally {
+    clearTimeout(timer);
+  }
 }

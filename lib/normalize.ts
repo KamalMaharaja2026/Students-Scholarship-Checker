@@ -1,7 +1,7 @@
 /** Normalise the student record so inconsistent storage formats don't silently drop signals. */
 
 const TRUE_VALUES = new Set(["true", "yes", "y", "1", "t"]);
-const FALSE_VALUES = new Set(["false", "no", "n", "0", "f", "none", ""]);
+const FALSE_VALUES = new Set(["false", "no", "n", "0", "f", "none"]); // empty string = unknown, not false
 
 /** Returns true/false, or undefined when the value is missing or not recognised. */
 export function toBool(v: unknown): boolean | undefined {
@@ -15,13 +15,15 @@ export function toBool(v: unknown): boolean | undefined {
   return undefined;
 }
 
-/** Parses 250000, "250000", "2,50,000" or "Rs. 250000". NaN-safe: returns undefined if unusable. */
+/** Parses 250000, "250000", "2,50,000", "Rs. 250000" or "2.5 lakh". NaN-safe: returns undefined if unusable. */
 export function toNumber(v: unknown): number | undefined {
   if (typeof v === "number") return Number.isFinite(v) ? v : undefined;
   if (typeof v === "string") {
     const m = v.match(/-?\d[\d,]*(?:\.\d+)?/);
     if (!m) return undefined;
-    const n = Number(m[0].replace(/,/g, ""));
+    let n = Number(m[0].replace(/,/g, ""));
+    if (/\b(lakhs?|lacs?)\b/i.test(v)) n *= 100_000; // "2.5 lakh"
+    else if (/\bcrores?\b/i.test(v)) n *= 10_000_000;
     return Number.isFinite(n) ? n : undefined;
   }
   return undefined;

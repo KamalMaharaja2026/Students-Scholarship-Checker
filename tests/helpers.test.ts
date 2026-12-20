@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { isValidEmail, normalizeProfile, toBool, toNumber } from "../lib/normalize";
 import { isClearlyPast, todayIST, validIso } from "../lib/dates";
-import { cleanText, safeUrl } from "../lib/sanitize";
+import { cleanText, hostTrust, safeUrl } from "../lib/sanitize";
+import { limitKey } from "../lib/limits";
 import { buildQueries, incomeBand } from "../lib/search";
 import { composeEmail } from "../lib/email";
 import type { Match, Student } from "../lib/types";
@@ -9,7 +10,8 @@ import type { Match, Student } from "../lib/types";
 describe("normalize", () => {
   it("accepts the common boolean spellings", () => {
     for (const v of [true, 1, "Yes", "TRUE", "y", "1"]) expect(toBool(v)).toBe(true);
-    for (const v of [false, 0, "No", "false", "n", ""]) expect(toBool(v)).toBe(false);
+    for (const v of [false, 0, "No", "false", "n"]) expect(toBool(v)).toBe(false);
+    expect(toBool("")).toBeUndefined(); // empty = unknown, never "false"
     expect(toBool("maybe")).toBeUndefined();
     expect(toBool(undefined)).toBeUndefined();
   });
@@ -107,5 +109,37 @@ describe("email", () => {
   });
   it("says when pages were not checked", () => {
     expect(composeEmail(student, [base], 2).text).toContain("2 pages could not be checked");
+  });
+});
+
+describe("review round 2", () => {
+  it("keys the cooldown on the stored admission number, case-insensitively", () => {
+    expect(limitKey(123)).toBe(limitKey(" 123 "));
+    expect(limitKey("AB/1")).toBe(limitKey("ab/1"));
+    // "0123" typed by a user must not get its own row: the agent passes the stored value instead.
+    expect(limitKey(123)).not.toBe(limitKey("0123"));
+  });
+  it("treats a month-only deadline as the end of that month", () => {
+    expect(isClearlyPast(null, "March 2025", "2025-03-20")).toBe(false);
+    expect(isClearlyPast(null, "March 2025", "2025-04-01")).toBe(true);
+    expect(isClearlyPast(null, "15 March 2025", "2025-03-20")).toBe(true);
+    expect(isClearlyPast(null, "Academic year 2024-25", "2026-01-01")).toBe(false); // unparseable: keep
+  });
+  it("decides trust from the domain, not from the page", () => {
+    expect(hostTrust("scholarships.gov.in")).toBe("official");
+    expect(hostTrust("nsp.nic.in")).toBe("official");
+    expect(hostTrust("annauniv.edu")).toBe("official");
+    expect(hostTrust("gov.in.evil.com")).toBe("unclear");
+    expect(hostTrust("free-scholarships.com")).toBe("unclear");
+  });
+  it("strips bare domains from LLM text", () => {
+    const out = cleanText("Apply at evil-scholarships.in/apply or mail help@fake.com today", 200);
+    expect(out).not.toContain("evil-scholarships");
+    expect(out).not.toContain("fake.com");
+  });
+  it("reads lakh and crore amounts", () => {
+    expect(toNumber("2.5 lakh")).toBe(250000);
+    expect(toNumber("Rs. 1,20,000")).toBe(120000);
+    expect(toNumber("1 crore")).toBe(10000000);
   });
 });

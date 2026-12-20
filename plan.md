@@ -94,3 +94,13 @@ A student types their admission number. An agent reads their record from MongoDB
 - Flags and numbers are normalised (`Yes`, `1`, `TRUE`, `2,50,000`). **Still to confirm against the real data.**
 - Dates use India time and text deadlines with a full date are checked.
 - Added tests (vitest), ESLint, GitHub Actions CI. Dependencies upgraded for audit advisories.
+
+## Changes after code review, round 2
+- Cooldown is keyed on the admission number stored in the record, so "123", "0123" and "00123" share one cooldown.
+- Operator key: wrong guesses are counted and throttled (10 an hour, global). In real-send mode operators obey the cooldown and daily cap; only dry run skips them.
+- Students always get the same instant answer for every admission number; the work runs after the response (`after()`), so neither text nor timing shows which numbers exist. Only operators see live progress. Note: `after()` is best-effort and stops at `maxDuration`.
+- A failed run gives its daily-cap slot back. Still open: an attacker can use the daily cap up; a per-IP limit (for example Vercel Firewall rate limiting) is the real fix and is out of scope here.
+- Site trust ("official") is decided in code from the domain (.gov.in, .nic.in, .ac.in, .edu.in, .gov, .edu). The LLM can only drop a site as suspicious.
+- Month-only deadlines ("March 2025") count until the end of the month. Empty flag values are unknown, not false. "2.5 lakh" is read as 250000.
+- Bare domains are stripped from LLM text. Email send is capped at 15s; the work budget is 35s. The run is marked complete before sending, so a killed function cannot cause a duplicate email.
+- Removed `@types/nodemailer` (nodemailer ships its own types); CI token is read-only.

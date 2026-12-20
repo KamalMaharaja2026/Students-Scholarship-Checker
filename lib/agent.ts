@@ -6,7 +6,7 @@ import { composeEmail, sendEmail, sendingEnabled } from "./email";
 import { Deadline } from "./deadline";
 import { isClearlyPast, todayIST, validIso } from "./dates";
 import { isValidEmail, normalizeProfile } from "./normalize";
-import { cleanText, safeUrl } from "./sanitize";
+import { cleanText, hostOf, hostTrust, safeUrl } from "./sanitize";
 import { acquireRun, completeRun, cooldownMinutes, releaseRun } from "./limits";
 import {
   type Candidate,
@@ -18,11 +18,11 @@ import {
 } from "./types";
 
 // Caps that keep one request inside the Hobby time limit (maxDuration = 60 in the route).
-// Everything (search, LLM calls) shares one hard 40s deadline; the email send gets the rest.
+// Everything (search, LLM calls) shares one hard 35s deadline; the email send (max 15s, see email.ts) gets the rest.
 const MAX_SEARCHES = 3;
 const MAX_CHECKS = 8;
 const CONCURRENCY = 3;
-export const WORK_BUDGET_MS = 40_000;
+export const WORK_BUDGET_MS = 35_000;
 
 const CheckSchema = z.object({
   is_scholarship: z.boolean(),
@@ -86,16 +86,20 @@ export async function runAgent(
     return;
   }
   if (!isValidEmail(student.email)) {
-    console.error(`Record ${admissionNo} has a missing or invalid email; run skipped.`);
+    console.error("A student record has a missing or invalid email; run skipped.");
     done(operator ? "Operator note: this record has no valid email address. Nothing was run." : genericDoneMessage());
     return;
   }
   const to = student.email.trim();
 
-  if (!operator) {
-    const limit = await acquireRun(admissionNo);
+  // The cooldown is keyed on the admission number stored in the record, not on what was typed
+  // ("123", "0123" and "00123" can all find the same student). Operators skip it only in dry run.
+  const runKey = student.admission_no;
+  const limited = !operator || sendingEnabled();
+  if (limited) {
+    const limit = await acquireRun(runKey);
     if (limit === "cooldown") {
-      done(genericDoneMessage());
+      done(operator ? "Operator note: this student is inside the cooldown. Nothing was run." : genericDoneMessage());
       return;
     }
     if (limit === "daily_cap") throw new BusyError("daily cap reached");
@@ -150,7 +154,9 @@ export async function runAgent(
           reason: cleanText(out.reason, 400),
           deadline: validIso(out.deadline) ? out.deadline : null,
           deadlineText: out.deadline_text ? cleanText(out.deadline_text, 60) : null,
-          siteTrust: out.site_trust,
+          // Trust comes from the domain, in code. The page can influence the LLM's opinion, so the LLM can
+          // only lower trust (the "suspicious" drop above), never raise it.
+          siteTrust: hostTrust(hostOf(c.url)),
         });
       } catch (e) {
         // One bad page must not sink the run; keep what the others produce.
@@ -164,7 +170,7 @@ export async function runAgent(
     const mail = composeEmail(student, matches, toCheck.length - checked);
 
     if (!sendingEnabled()) {
-      await completeRun(admissionNo).catch(() => {});
+      await completeRun(runKey).catch(() => {});
       // Full preview only for the operator. Everyone else gets no student data back.
       if (operator) {
         done("Dry run, not sent.", { dryRun: true, email: { to, subject: mail.subject, body: mail.text } });
@@ -175,11 +181,13 @@ export async function runAgent(
     }
 
     progress("Sending email...");
+    // Mark the run complete before sending: if the function is killed after Gmail accepts the
+    // message, the student must not be allowed to retry (and be emailed twice) after 90 seconds.
+    await completeRun(runKey).catch(() => {});
     await sendEmail(to, mail);
-    await completeRun(admissionNo).catch(() => {});
     done(genericDoneMessage(), { sent: true });
   } catch (e) {
-    if (!operator) await releaseRun(admissionNo);
+    if (limited) await releaseRun(runKey);
     throw e;
   }
 }

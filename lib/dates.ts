@@ -24,8 +24,15 @@ export function validIso(d: string | null | undefined): d is string {
 export function isClearlyPast(deadline: string | null, deadlineText: string | null, today = todayIST()): boolean {
   if (validIso(deadline)) return deadline < today;
   if (deadlineText && /\b(19|20)\d{2}\b/.test(deadlineText)) {
-    const t = Date.parse(deadlineText.replace(/(\d)(st|nd|rd|th)\b/gi, "$1") + " UTC");
-    if (Number.isFinite(t)) return new Date(t).toISOString().slice(0, 10) < today;
+    const cleaned = deadlineText.replace(/(\d)(st|nd|rd|th)\b/gi, "$1");
+    const t = Date.parse(cleaned + " UTC");
+    if (Number.isFinite(t)) {
+      // "March 2025" has no day: it means any time up to the end of that month, so compare against month end.
+      const hasDay = /\b\d{1,2}\b/.test(cleaned.replace(/\b(19|20)\d{2}\b/g, ""));
+      const d = new Date(t);
+      const end = hasDay ? d : new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0));
+      return end.toISOString().slice(0, 10) < today;
+    }
   }
   return false;
 }

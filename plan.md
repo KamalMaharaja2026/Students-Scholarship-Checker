@@ -51,11 +51,11 @@ A student types their admission number. An agent reads their record from MongoDB
 | Rule checking | The LLM decides, using the full record and the page text |
 | Uncertain matches | Include everything with a score or confidence level and let the student decide |
 | Run time | One request that streams progress, with a hard cap on searches and LLM calls to stay inside the Hobby time limit |
-| Dry run | Show the full email preview on the page and label it "dry run, not sent" |
+| Dry run | Show the full email preview and label it "dry run, not sent", but only to the operator (`OPERATOR_KEY`). Everyone else sees a generic message |
 | Scope | All scholarship types (central, Tamil Nadu state, private, corporate); skip clearly passed deadlines |
-| Unknown admission number | Show "We couldn't find that admission number"; send nothing |
+| Unknown admission number | Changed after review: every case (unknown number, bad record, cooldown, sent) shows the same generic message, so the page never confirms which numbers exist |
 | No matches | Still send a short email saying nothing matched today |
-| Rate limiting | None for now |
+| Rate limiting | Added after code review: one run per student every `COOLDOWN_MINUTES` (default 10) and a global `DAILY_RUN_CAP` (default 50), kept in a separate `rate_limits` collection |
 | Language | English only |
 
 ## Risks to guard against
@@ -74,7 +74,7 @@ A student types their admission number. An agent reads their record from MongoDB
 7. **Email design.** Sender display name, subject line, and how scores are shown (percentage, or High/Medium/Low).
 
 ## Out of scope
-- Rate limiting, per-IP limits and cooldowns
+- Per-IP limits (per-student cooldown and a daily cap are in scope; see Decisions)
 - Login, one-time codes or any identity verification
 - Creating, seeding or editing student data in MongoDB
 - Tamil or any non-English language
@@ -83,3 +83,14 @@ A student types their admission number. An agent reads their record from MongoDB
 - Automatically applying to scholarships
 - Admin dashboard, analytics or a student sign-up flow
 - Sending from any address other than the configured Gmail account
+
+## Changes after code review (commit following e3eb896)
+- Operator-only dry-run preview; generic messages for all outcomes.
+- Cooldown per student and a daily cap, stored in `scholarscout.rate_limits` (never in `students`).
+- One 40s hard deadline for search and LLM calls, partial results when time runs out, and a clear message if the stream ends early.
+- Suspicious sites are dropped; other LLM text is stripped of links, length-capped and shown with the source domain.
+- One failed page or search no longer discards the rest. LLM calls retry once on 429/5xx, and retry without JSON mode if a model rejects it.
+- Only eligibility fields go to the LLM (no name, admission number or email). Search queries leave out exact income, disability and orphan status.
+- Flags and numbers are normalised (`Yes`, `1`, `TRUE`, `2,50,000`). **Still to confirm against the real data.**
+- Dates use India time and text deadlines with a full date are checked.
+- Added tests (vitest), ESLint, GitHub Actions CI. Dependencies upgraded for audit advisories.

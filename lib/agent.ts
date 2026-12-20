@@ -54,9 +54,8 @@ Compare the scholarship's eligibility rules with the student profile. Respond wi
 }
 Use "uncertain" when the page does not give enough information. Do not invent rules or deadlines.`;
 
-export const genericDoneMessage = () =>
-  `If that admission number is registered, the results will be emailed to the address on file. ` +
-  `Each student can run this once every ${cooldownMinutes()} minutes.`;
+export const cooldownMessage = () =>
+  `This admission number was checked recently. Please try again in about ${cooldownMinutes()} minutes.`;
 
 async function pool<T>(items: T[], size: number, fn: (x: T) => Promise<void>): Promise<void> {
   let next = 0;
@@ -79,18 +78,16 @@ export async function runAgent(
 
   progress("Reading your record...");
   const student = await findStudent(admissionNo);
-  // One answer for unknown numbers, runs inside the cooldown and bad records, so the page
-  // never confirms which admission numbers exist.
+  // Results are shown on the page to every visitor (owner's decision), so an unknown number is
+  // reported plainly.
   if (!student) {
-    done(operator ? "Operator note: admission number not found. Nothing was run." : genericDoneMessage());
+    done("Admission number not found. Please check it and try again.");
     return;
   }
-  if (!isValidEmail(student.email)) {
-    console.error("A student record has a missing or invalid email; run skipped.");
-    done(operator ? "Operator note: this record has no valid email address. Nothing was run." : genericDoneMessage());
-    return;
-  }
-  const to = student.email.trim();
+  // Without a valid email the results are still shown on screen; only the email is skipped.
+  const emailOk = isValidEmail(student.email);
+  if (!emailOk) console.error("A student record has a missing or invalid email; no email will be sent.");
+  const to = emailOk ? student.email.trim() : "";
 
   // The cooldown is keyed on the admission number stored in the record, not on what was typed
   // ("123", "0123" and "00123" can all find the same student). Operators skip it only in dry run.
@@ -99,7 +96,7 @@ export async function runAgent(
   if (limited) {
     const limit = await acquireRun(runKey);
     if (limit === "cooldown") {
-      done(operator ? "Operator note: this student is inside the cooldown. Nothing was run." : genericDoneMessage());
+      done(cooldownMessage());
       return;
     }
     if (limit === "daily_cap") throw new BusyError("daily cap reached");
@@ -166,17 +163,19 @@ export async function runAgent(
     if (toCheck.length > 0 && checked === 0) throw new LlmUnavailableError("no page could be checked");
     matches.sort((a, b) => b.score - a.score);
 
-    progress("Preparing your email...");
-    const mail = composeEmail(student, matches, toCheck.length - checked);
+    const unchecked = toCheck.length - checked;
+    const shown = { studentName: student.name, matches, unchecked };
+    const mail = composeEmail(student, matches, unchecked);
 
-    if (!sendingEnabled()) {
+    if (!sendingEnabled() || !emailOk) {
       await completeRun(runKey).catch(() => {});
-      // Full preview only for the operator. Everyone else gets no student data back.
-      if (operator) {
-        done("Dry run, not sent.", { dryRun: true, email: { to, subject: mail.subject, body: mail.text } });
-      } else {
-        done("Dry run: the search and checks ran, but no email was sent.", { dryRun: true });
-      }
+      const note = emailOk ? "Email sending is switched off, so nothing was emailed." : "No valid email is on file, so nothing was emailed.";
+      // The email preview (with the address) stays operator-only.
+      done(`Your results are below. ${note}`, {
+        ...shown,
+        dryRun: true,
+        ...(operator && emailOk ? { email: { to, subject: mail.subject, body: mail.text } } : {}),
+      });
       return;
     }
 
@@ -184,8 +183,14 @@ export async function runAgent(
     // Mark the run complete before sending: if the function is killed after Gmail accepts the
     // message, the student must not be allowed to retry (and be emailed twice) after 90 seconds.
     await completeRun(runKey).catch(() => {});
-    await sendEmail(to, mail);
-    done(genericDoneMessage(), { sent: true });
+    try {
+      await sendEmail(to, mail);
+    } catch (e) {
+      console.error("Email send failed:", (e as Error).message);
+      done("Your results are below. The email could not be sent.", { ...shown });
+      return;
+    }
+    done("Your results are below, and a copy was emailed to the address on file.", { ...shown, sent: true });
   } catch (e) {
     if (limited) await releaseRun(runKey);
     throw e;

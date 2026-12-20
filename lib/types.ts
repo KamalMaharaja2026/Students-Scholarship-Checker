@@ -37,6 +37,10 @@ export type ProgressEvent =
       message: string;
       // Only ever present for an operator, in dry-run mode.
       email?: { to: string; subject: string; body: string };
+      // Shown on the page to every visitor (owner's decision: results are public by admission number).
+      studentName?: string;
+      matches?: Match[];
+      unchecked?: number; // pages that could not be checked in time, so the list may be incomplete
     };
 
 export class SearchFailedError extends Error {}

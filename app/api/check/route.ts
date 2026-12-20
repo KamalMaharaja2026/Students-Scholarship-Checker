@@ -1,5 +1,4 @@
-import { after } from "next/server";
-import { genericDoneMessage, runAgent, userMessage } from "@/lib/agent";
+import { runAgent, userMessage } from "@/lib/agent";
 import { isOperator } from "@/lib/auth";
 import { operatorAttemptsAllowed, recordOperatorFailure } from "@/lib/limits";
 import type { ProgressEvent } from "@/lib/types";
@@ -41,28 +40,15 @@ export async function POST(req: Request) {
     });
   }
 
-  if (!(await checkOperator(operatorKey))) {
-    // Students get the same instant answer for every admission number (registered, unknown, inside
-    // the cooldown, daily cap reached), so neither the text nor the response time reveals which
-    // numbers exist. The work runs after the response is sent.
-    after(async () => {
-      try {
-        await runAgent(admissionNo, false, () => {});
-      } catch (e) {
-        userMessage(e); // logs the error
-      }
-    });
-    const done: ProgressEvent = { type: "done", sent: false, dryRun: false, message: genericDoneMessage() };
-    return new Response(JSON.stringify(done) + "\n", { headers: NDJSON });
-  }
-
-  // Operators see the live progress and, in dry run, the full email.
+  // Everyone sees live progress and their results on the page (owner's decision). The operator key
+  // only adds the dry-run email preview and skips the cooldown while sending is off.
+  const operator = await checkOperator(operatorKey);
   const encoder = new TextEncoder();
   const stream = new ReadableStream({
     async start(controller) {
       const emit = (e: ProgressEvent) => controller.enqueue(encoder.encode(JSON.stringify(e) + "\n"));
       try {
-        await runAgent(admissionNo, true, emit);
+        await runAgent(admissionNo, operator, emit);
       } catch (e) {
         emit(userMessage(e));
       } finally {
